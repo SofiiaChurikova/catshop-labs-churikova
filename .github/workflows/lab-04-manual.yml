@@ -1,0 +1,52 @@
+name: lab 4 manual
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: stop one copy and let terraform repair it, or tear everything down
+        type: choice
+        options: [drift, destroy]
+        default: drift
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  stop-one-copy:
+    if: inputs.what == 'drift'
+    runs-on: ubuntu-24.04
+    steps:
+      - id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: stop web-1 behind terraform's back
+        env:
+          URL: ${{ steps.cert.outputs.url }}
+        run: |
+          docker stop web-1
+          docker ps -a --format '{{.Names}}  {{.Status}}'
+          for _ in $(seq 20); do
+            curl -s -o /dev/null -w '%{http_code} ' -H 'Connection: close' "${URL%/}/health"
+          done
+          echo
+          for _ in $(seq 6); do curl -s -H 'Connection: close' "${URL%/}/whoami"; done
+
+  repair:
+    needs: stop-one-copy
+    uses: kse-ci-cd-basics-course/catshop-grader/.github/workflows/lab-04-deploy.yml@v1
+    with:
+      path: lab-04
+      state_name: lab-04
+      mode: apply
+
+  destroy:
+    if: inputs.what == 'destroy'
+    uses: kse-ci-cd-basics-course/catshop-grader/.github/workflows/lab-04-deploy.yml@v1
+    with:
+      path: lab-04
+      state_name: lab-04
+      mode: plan
+      destroy: true
