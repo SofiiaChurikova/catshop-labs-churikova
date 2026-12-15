@@ -89,7 +89,7 @@ jobs:
     if: always() && needs.resolve.result == 'success'
     runs-on: ubuntu-24.04
     outputs:
-      url: ${{ steps.cert.outputs.url }}
+      url: ${{ steps.base.outputs.url }}
     defaults:
       run:
         working-directory: lab-05/edge
@@ -103,6 +103,11 @@ jobs:
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
         with:
           signer: https://grizik.tech
+
+      - id: base
+        env:
+          URL: ${{ steps.cert.outputs.url }}
+        run: echo "url=${URL%/}" >> "$GITHUB_OUTPUT"
 
       - name: free the port from lab 4
         if: github.event_name != 'pull_request'
