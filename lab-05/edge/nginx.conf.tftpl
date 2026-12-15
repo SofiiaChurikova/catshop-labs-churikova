@@ -8,6 +8,15 @@ server {
     return 200 "ok\n";
   }
 
+  location ~ ^/(${join("|", envs)})/metrics(/[0-9]+)?$ {
+    if ($http_x_forwarded_for != "") {
+      return 403;
+    }
+    set $up proxy-$1;
+    rewrite ^/[^/]+/(.*)$ /$1 break;
+    proxy_pass http://$up:80;
+  }
+
 %{ for env in envs ~}
   location /${env}/ {
     set $up proxy-${env};
