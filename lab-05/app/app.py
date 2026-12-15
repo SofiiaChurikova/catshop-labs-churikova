@@ -95,7 +95,7 @@ def log(level, msg, **fields):
 
 disable_created_metrics()
 
-BUCKETS = (0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 3.0)
+BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0)
 
 REQUESTS = Counter(
     "app_requests_total", "Requests served.", labelnames=["route", "status"]
@@ -103,9 +103,7 @@ REQUESTS = Counter(
 ERRORS = Counter(
     "app_errors_total", "Requests that ended in a 5xx.", labelnames=["route"]
 )
-LATENCY = Histogram(
-    "app_request_seconds", "Request latency.", labelnames=["route"], buckets=BUCKETS
-)
+LATENCY = Histogram("app_request_seconds", "Request latency.", buckets=BUCKETS)
 
 CATALOGUE = [
     {"sku": "cat-001", "name": "Marsik", "price": 42.0},
@@ -206,7 +204,7 @@ def finish(response):
     route = request.url_rule.rule if request.url_rule else "unmatched"
     seconds = time.perf_counter() - g.started
     REQUESTS.labels(route=route, status=str(response.status_code)).inc()
-    LATENCY.labels(route=route).observe(seconds)
+    LATENCY.observe(seconds)
     if response.status_code >= 500:
         ERRORS.labels(route=route).inc()
     log(
