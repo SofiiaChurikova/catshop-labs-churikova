@@ -29,8 +29,9 @@ resource "docker_image" "nginx" {
   keep_locally = true
 }
 
-resource "docker_image" "app" {
-  name = var.image
+resource "docker_image" "release" {
+  name         = var.image
+  keep_locally = true
 }
 
 resource "docker_container" "db" {
@@ -57,7 +58,7 @@ resource "docker_container" "app" {
   count    = var.replicas
   name     = "app-${var.env}-${count.index}"
   hostname = "app-${var.env}-${count.index}"
-  image    = docker_image.app.image_id
+  image    = docker_image.release.image_id
 
   env = [
     "APP_ENV=${var.env}",

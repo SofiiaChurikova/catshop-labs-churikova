@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.7"
   required_providers {
     docker = {
       source  = "kreuzwerker/docker"
@@ -29,4 +29,12 @@ module "stack" {
   cat_greeting = var.cat_greeting
   db_password  = var.db_password
   app_secret   = var.app_secret
+}
+
+removed {
+  from = module.stack.docker_image.app
+
+  lifecycle {
+    destroy = false
+  }
 }
