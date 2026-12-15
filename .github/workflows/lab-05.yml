@@ -2,7 +2,7 @@ name: lab 5
 
 on:
   push:
-    branches: [main, lab-06]
+    branches: [main]
     paths: ["lab-05/**", ".github/workflows/lab-05.yml"]
   pull_request:
     paths: ["lab-05/**", ".github/workflows/lab-05.yml"]
@@ -229,7 +229,7 @@ jobs:
 
   prod:
     needs: [resolve, edge, integration]
-    if: always() && needs.integration.result == 'success' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/lab-06')
+    if: always() && needs.integration.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment:
       name: prod
