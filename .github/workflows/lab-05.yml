@@ -1,0 +1,254 @@
+name: lab 5
+
+on:
+  push:
+    branches: [main]
+    paths: ["lab-05/**", ".github/workflows/lab-05.yml"]
+  pull_request:
+    paths: ["lab-05/**", ".github/workflows/lab-05.yml"]
+  workflow_dispatch:
+    inputs:
+      clear_space:
+        description: "remove every container in my space first (lab 4 holds the port)"
+        type: boolean
+        default: false
+      digest:
+        description: "deploy this image (ghcr.io/...@sha256:...) instead of building, for a rollback"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-05
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: inputs.digest == ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - id: meta
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/catshop-lab-05" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: lab-05/app
+          push: true
+          tags: ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          build-args: GIT_SHA=${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=lab-05
+          cache-to: type=gha,scope=lab-05,mode=max
+
+  resolve:
+    needs: build
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: read
+    outputs:
+      image: ${{ steps.pin.outputs.image }}
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: pin
+        env:
+          ROLLBACK: ${{ inputs.digest }}
+          BUILT: ${{ needs.build.outputs.image }}
+        run: |
+          set -euo pipefail
+          if [ -n "$ROLLBACK" ]; then
+            image="$ROLLBACK"
+          else
+            digest=$(docker buildx imagetools inspect "$BUILT:${{ github.sha }}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            image="$BUILT@$digest"
+          fi
+          echo "$image" | grep -qE '@sha256:[0-9a-f]{64}$'
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "image: \`$image\`" >> "$GITHUB_STEP_SUMMARY"
+
+  edge:
+    needs: resolve
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      url: ${{ steps.base.outputs.url }}
+    defaults:
+      run:
+        working-directory: lab-05/edge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - id: base
+        env:
+          URL: ${{ steps.cert.outputs.url }}
+        run: echo "url=${URL%/}" >> "$GITHUB_OUTPUT"
+
+      - name: free the port from lab 4
+        if: github.event_name != 'pull_request'
+        run: |
+          docker ps -aq --filter name='^/?(proxy|db|web-[0-9]+)$' | xargs -r docker rm -f
+          docker ps -a --format '{{.Names}}  {{.Status}}'
+
+      - name: clear my space
+        if: inputs.clear_space
+        run: |
+          docker ps -aq | xargs -r docker rm -f
+          docker ps -a
+
+      - id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-edge
+
+      - run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
+      - if: github.event_name == 'pull_request'
+        run: terraform plan -no-color -input=false
+
+      - if: github.event_name != 'pull_request'
+        run: terraform apply -no-color -input=false -auto-approve
+
+      - if: github.event_name != 'pull_request'
+        name: the front door answers
+        env:
+          URL: ${{ steps.cert.outputs.url }}
+        run: |
+          for _ in $(seq 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "${URL%/}/health" || true)
+            echo "health: $code"
+            [ "$code" = 200 ] && break
+            sleep 3
+          done
+          [ "$code" = 200 ]
+          for e in integration prod; do
+            echo "/$e/health: $(curl -s -o /dev/null -w '%{http_code}' "${URL%/}/$e/health")"
+          done
+
+  integration:
+    needs: [resolve, edge]
+    if: always() && needs.edge.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    environment:
+      name: integration
+      url: ${{ needs.edge.outputs.url }}/integration/
+    defaults:
+      run:
+        working-directory: lab-05/envs/${{ github.job }}
+    steps: &deploy
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-${{ github.job }}
+
+      - run: |
+          terraform init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
+      - name: plan or apply
+        env:
+          TF_VAR_image: ${{ needs.resolve.outputs.image }}
+          TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+          TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+          TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+          TF_VAR_registry_user: ${{ github.actor }}
+          TF_VAR_registry_token: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            terraform plan -no-color -input=false
+          else
+            terraform apply -no-color -input=false -auto-approve
+          fi
+
+      - if: github.event_name != 'pull_request'
+        name: the environment answers
+        env:
+          URL: ${{ steps.cert.outputs.url }}
+        run: |
+          base="${URL%/}/${{ github.job }}"
+          for _ in $(seq 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$base/ready" || true)
+            echo "ready: $code"
+            [ "$code" = 200 ] && break
+            sleep 3
+          done
+          [ "$code" = 200 ]
+          curl -s "$base/ready"; echo
+          curl -s "$base/version"; echo
+          for _ in 1 2 3 4 5 6; do curl -s -H 'Connection: close' "$base/whoami"; echo; done
+          echo "terraform says config = $(terraform output -raw config)"
+          rid="trace-${{ github.run_id }}"
+          curl -s -o /dev/null -H "X-Request-ID: $rid" "$base/cats"
+          sleep 1
+          for c in $(docker ps --format '{{.Names}}' --filter "name=app-${{ github.job }}-"); do
+            docker logs "$c" 2>&1 | grep "$rid" || true
+          done
+
+  prod:
+    needs: [resolve, edge, integration]
+    if: always() && needs.integration.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    environment:
+      name: prod
+      url: ${{ needs.edge.outputs.url }}/prod/
+    defaults:
+      run:
+        working-directory: lab-05/envs/${{ github.job }}
+    steps: *deploy
