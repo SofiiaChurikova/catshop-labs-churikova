@@ -19,8 +19,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
 
 concurrency:
   group: lab-05
@@ -30,6 +28,9 @@ jobs:
   build:
     if: inputs.digest == ''
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
     outputs:
       image: ${{ steps.meta.outputs.image }}
     steps:
@@ -59,6 +60,8 @@ jobs:
     needs: build
     if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-24.04
+    permissions:
+      packages: read
     outputs:
       image: ${{ steps.pin.outputs.image }}
     steps:
@@ -88,6 +91,9 @@ jobs:
     needs: resolve
     if: always() && needs.resolve.result == 'success'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       url: ${{ steps.base.outputs.url }}
     defaults:
@@ -159,6 +165,10 @@ jobs:
     needs: [resolve, edge]
     if: always() && needs.edge.result == 'success'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
     environment:
       name: integration
       url: ${{ needs.edge.outputs.url }}/integration/
@@ -231,6 +241,10 @@ jobs:
     needs: [resolve, edge, integration]
     if: always() && needs.integration.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
     environment:
       name: prod
       url: ${{ needs.edge.outputs.url }}/prod/
