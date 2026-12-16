@@ -10,7 +10,7 @@ http {
   upstream web {
     zone web 64k;
 %{ for name in names ~}
-    server ${name}:80 resolve max_fails=0;
+    server ${name}:80 resolve max_fails=1 fail_timeout=5s;
 %{ endfor ~}
   }
 

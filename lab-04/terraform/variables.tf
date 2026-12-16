@@ -24,5 +24,5 @@ variable "public_url" {
 variable "web_count" {
   description = "how many copies of the web server"
   type        = number
-  default     = 3
+  default     = 2
 }
