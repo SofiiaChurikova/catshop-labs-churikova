@@ -61,8 +61,8 @@ jobs:
       # token does not belong in a file: `with:` values are not masked and are
       # readable from the run's parameters. It is minted inside the job that
       # uses it, from GitHub, with this audience —
-      state_audience: catshop-tfstate
-      tf_http_username: oidc
+      # state_audience: catshop-tfstate
+      # tf_http_username: oidc
       #
       # `catshop-tfstate`, and not `catshop-vps`. The same GitHub mints both;
       # the `aud` claim is the only thing that tells them apart, and it is the
@@ -72,7 +72,10 @@ jobs:
       # Empty on a push or a pull request, where `auto` is right. Set only when
       # you start the run yourself and want to say which.
       mode: ${{ inputs.mode || 'auto' }}
-      reset: ${{ inputs.reset || false }}
+      # reset: ${{ inputs.reset || false }}
+      # catshop-grader@v1 does not declare state_audience, tf_http_username and reset
+      # yet, and GitHub refuses to start a workflow that passes an unknown input.
+      # v1 mints the state token itself.
 
   config:
     name: "section · config"
